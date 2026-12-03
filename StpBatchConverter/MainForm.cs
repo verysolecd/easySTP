@@ -77,10 +77,6 @@ namespace StpBatchConverter
             if (string.IsNullOrWhiteSpace(_cfg.CatEnvDir) && !string.IsNullOrWhiteSpace(_detector.DetectedEnvDir))
                 _cfg.CatEnvDir = _detector.DetectedEnvDir;
 
-            // 批处理名
-            if (!string.IsNullOrWhiteSpace(_cfg.BatchName))
-                txtBatch.Text = _cfg.BatchName;
-
             // 并发数（旧 config.json 无此字段时保持默认 2）
             if (_cfg.MaxConcurrency >= 1 && _cfg.MaxConcurrency <= 4)
                 numConcurrency.Value = _cfg.MaxConcurrency;
@@ -94,7 +90,6 @@ namespace StpBatchConverter
             _cfg.OverwriteExisting = chkOverwrite.Checked;
             _cfg.CatStartExe = cboCatStart.Text;
             _cfg.CatEnvName = cboCatEnv.Text;
-            _cfg.BatchName = txtBatch.Text.Trim();
             _cfg.MaxConcurrency = (int)numConcurrency.Value;
         }
 
@@ -335,7 +330,7 @@ namespace StpBatchConverter
             chk3dxml.Enabled = false;
             chkOverwrite.Enabled = false;
             pbProgress.Value = 0;
-            pbProgress.Maximum = fastMode ? 1 : files.Count * (_cfg.Gen3dxml ? 2 : 1);
+            pbProgress.Maximum = Math.Max(1, files.Count);
 
             _service = new HeadlessConversionService(_cfg);
             _service.Log += s => BeginInvoke((Action)(() => AppendLog(s)));
@@ -363,7 +358,7 @@ namespace StpBatchConverter
                 if (fastMode)
                     await _service.RunSingleFastAsync(_fastFile);
                 else
-                    await _service.RunBatchCatUtilAsync(files);
+                    await _service.RunBatchAsync(files);
             }
             catch (Exception ex)
             {

@@ -31,10 +31,7 @@ namespace StpBatchConverter
         /// <summary>已存在同名产物时是否覆盖</summary>
         public bool OverwriteExisting { get; set; }
 
-        /// <summary>CATUTIL 批处理名（可在 CATIA 界面"批处理名"框修改）</summary>
-        public string BatchName { get; set; }
-
-        /// <summary>批量转换并发线程数（1-4，兼顾速度与 CATIA 浮动许可占用）</summary>
+        /// <summary>批量转换并发线程数（1-4，兼顾速度与 CATIA 浮动许可证占用）</summary>
         public int MaxConcurrency { get; set; }
 
         public ConfigModel()
@@ -46,7 +43,6 @@ namespace StpBatchConverter
             Gen3dxml = true;
             AutoSubFolder = false;
             OverwriteExisting = false;
-            BatchName = "Batch-DXF-IGES-STEP";
             MaxConcurrency = 2;
         }
 

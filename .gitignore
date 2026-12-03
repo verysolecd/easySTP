@@ -1,3 +1,45 @@
-/.screenshots
-/.vs
-/publish_test
+# =============================================================
+# StpBatchConverter —— .gitignore
+# 追溯保留：*.cs 源码、.sln、软件规格书.md、
+#           publish_test/template_step.xml（官方 Batch 模板存档，规格书六-A 引用）
+# =============================================================
+
+# ---------- Visual Studio / MSBuild ----------
+.vs/
+*.sln.docstates
+*.user
+*.userprefs
+*.suo
+*.cache
+Debug/
+Release/
+[Bb]in/
+[Oo]bj/
+*.metaproj
+project.lock.json
+
+# ---------- 编译产物（csc 裸编译的版本化 EXE/PDB 不入库） ----------
+publish_test/*.exe
+publish_test/*.pdb
+publish_test/config.json
+
+# publish_test 目录默认忽略，但保留官方批处理模板用于追溯
+publish_test/*
+!publish_test/template_step.xml
+
+# ---------- 运行时生成文件 ----------
+# config.json 存机器专属路径（CATSTART/环境），各机首次运行自动生成
+config.json
+*.tmp
+*.log
+_stpconv*.xml
+
+# ---------- 辅助/杂项 ----------
+.screenshots/
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.bak
+*_bak_*.CATPart
+*_bak_*.CATProduct
+*_bak_*.3dxml

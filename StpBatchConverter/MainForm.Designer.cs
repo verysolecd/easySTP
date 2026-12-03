@@ -21,8 +21,6 @@ namespace StpBatchConverter
         private System.Windows.Forms.Button btnBrowseCatStart;
         private System.Windows.Forms.Button btnBrowseCatEnv;
         private System.Windows.Forms.Button btnRescan;
-        private System.Windows.Forms.Label lblBatch;
-        private System.Windows.Forms.TextBox txtBatch;
 
         private System.Windows.Forms.TabControl tabControl;
         private System.Windows.Forms.TabPage tabFast;
@@ -77,14 +75,10 @@ namespace StpBatchConverter
             cboCatEnv = new System.Windows.Forms.ComboBox { Location = new System.Drawing.Point(100, 52), Width = 300, DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList };
             btnBrowseCatEnv = new System.Windows.Forms.Button { Text = "浏览…", Location = new System.Drawing.Point(410, 50), Width = 72 };
 
-            lblBatch = new System.Windows.Forms.Label { Text = "批处理名：", AutoSize = true, Location = new System.Drawing.Point(500, 56) };
-            txtBatch = new System.Windows.Forms.TextBox { Location = new System.Drawing.Point(570, 52), Width = 270, Text = "Batch-DXF-IGES-STEP" };
-
             grpEnv.Controls.AddRange(new System.Windows.Forms.Control[]
             {
                 lblCatStart, cboCatStart, btnBrowseCatStart, btnRescan,
-                lblCatEnv, cboCatEnv, btnBrowseCatEnv,
-                lblBatch, txtBatch
+                lblCatEnv, cboCatEnv, btnBrowseCatEnv
             });
             this.Controls.Add(grpEnv);
 
@@ -163,8 +157,8 @@ namespace StpBatchConverter
             lblBatchHint = new System.Windows.Forms.Label
             {
                 Text = "请将多个 .stp / .step 文件或整个文件夹拖拽至此\n" +
-                       "第一步：CATUTIL -Name BatchDataExchange 一次调用批量导出 .CATPart / .CATProduct\n" +
-                       "第二步：CATDMUUtility 批量导出对应 .3dxml",
+                       "统一引擎：每个文件一步直转 CATDMUUtility -f xx.stp -part/-3dxml\n" +
+                       "SemaphoreSlim 并发（右侧并发数可调）+ 子进程 TEMP 隔离 + 错峰启动",
                 AutoSize = false,
                 Dock = System.Windows.Forms.DockStyle.Fill,
                 TextAlign = System.Drawing.ContentAlignment.MiddleCenter,
