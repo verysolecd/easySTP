@@ -124,6 +124,7 @@ namespace StpBatchConverter
                 if (FindItemByPath(f) != null) continue;
                 ListViewItem it = new ListViewItem(Path.GetFileName(f));
                 it.SubItems.Add(Path.GetDirectoryName(f));
+                it.SubItems.Add(HeadlessConversionService.IsAssemblyStepFile(f) ? "装配体" : "单件");
                 it.SubItems.Add("待转换");
                 it.Checked = true;
                 it.Tag = f;
@@ -244,9 +245,9 @@ namespace StpBatchConverter
 
             _cfg.Save();
 
-            // 重置所有行状态
+            // 重置所有行状态（类型列保持拖入时的预判结果）
             foreach (ListViewItem it in lvFiles.Items)
-                it.SubItems[2].Text = "待转换";
+                it.SubItems[3].Text = "待转换";
 
             _isRunning = true;
             _cts = new CancellationTokenSource();
@@ -265,7 +266,7 @@ namespace StpBatchConverter
             _service.FileStatus += (path, status) => BeginInvoke((Action)(() =>
             {
                 ListViewItem it = FindItemByPath(path);
-                if (it != null) it.SubItems[2].Text = status;
+                if (it != null) it.SubItems[3].Text = status;
             }));
             _service.Completed += () => BeginInvoke((Action)(() =>
             {

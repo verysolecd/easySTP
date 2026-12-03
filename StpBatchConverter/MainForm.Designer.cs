@@ -121,9 +121,10 @@ namespace StpBatchConverter
                          | System.Windows.Forms.AnchorStyles.Left
                          | System.Windows.Forms.AnchorStyles.Right
             };
-            lvFiles.Columns.Add("文件名", 250);
-            lvFiles.Columns.Add("所在目录", 440);
-            lvFiles.Columns.Add("转换状态", 130);
+            lvFiles.Columns.Add("文件名", 230);
+            lvFiles.Columns.Add("所在目录", 370);
+            lvFiles.Columns.Add("类型", 70);
+            lvFiles.Columns.Add("转换状态", 120);
 
             // ---------- 底部控制行 ----------
             chk3dxml = new System.Windows.Forms.CheckBox

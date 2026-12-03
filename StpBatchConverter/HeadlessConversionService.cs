@@ -14,10 +14,12 @@ namespace StpBatchConverter
     /// 实测确认：CATDMUUtility 直读 .stp 生成的 .CATPart/.CATProduct 与 .3dxml
     /// 完全满足工程精度要求，故移除全部 CATUTIL / template_step.xml 逻辑。
     ///
-    /// 每个 STP 文件一条无界面命令（产物布局约定）：
-    ///   原生文件 -> STP 同级的同名子文件夹（{dir}\{baseName}\{baseName}.CATPart）
-    ///   3DXML    -> STP 同目录（{dir}\{baseName}.3dxml）
-    ///   CATSTART.exe -run "CATDMUUtility -f \"<in.stp>\" -part \"<nativeDir\out.CATPart>\"
+    /// 每个 STP 文件先毫秒级预判类型（IsAssemblyStepFile），再分流输出：
+    ///   单件   -> 原生直接输出 STP 同目录 {dir}\{baseName}.CATPart
+    ///   装配体 -> 同名子文件夹 {dir}\{baseName}\{baseName}.CATProduct
+    ///             （-product 失败自动回退 -part 到子文件夹）
+    ///   3DXML  -> 始终 STP 同目录 {dir}\{baseName}.3dxml
+    ///   CATSTART.exe -run "CATDMUUtility -f \"<in.stp>\" -part|-product \"<原生路径>\"
     ///                -3dxml \"<out.3dxml>\"" -env NAME -direnv "DIR" -nowindow
     ///
     /// 单/多文件统一入口 RunBatchAsync：SemaphoreSlim(maxConcurrency) 并行逐文件执行，
@@ -143,13 +145,15 @@ namespace StpBatchConverter
             EmitCompleted();
         }
 
-        /// <summary>并发调度单元：独立 TEMP 工作目录 + 一步转换 + 原子计数</summary>
+        /// <summary>并发调度单元：独立 TEMP 工作目录 + 一步转换 + 原子计数 + 行状态联动</summary>
         private async Task ProcessOneAsync(string stp, SemaphoreSlim sem, BatchCounters c)
         {
             await sem.WaitAsync();
             string workerTemp = null;
             try
             {
+                EmitFileStatus(stp, "转换中...");
+
                 // 进程级 TEMP/TMP 隔离：独立工作目录（Guid 命名防重名，
                 // 继承 %TEMP% 无空格/中文特性），任务结束整体删除
                 try
@@ -168,11 +172,15 @@ namespace StpBatchConverter
                 if (r.NativeOk) Interlocked.Increment(ref c.NativeOk);
                 else Interlocked.Increment(ref c.Failed);
                 if (r.XmlOk) Interlocked.Increment(ref c.XmlOk);
+
+                bool fullOk = r.NativeOk && (!_cfg.Gen3dxml || r.XmlOk);
+                EmitFileStatus(stp, fullOk ? "✓ 成功" : "✗ 失败");
             }
             catch (Exception ex)
             {
                 Interlocked.Increment(ref c.Failed);
                 EmitLog(string.Format("[{0}] 异常：{1}", Path.GetFileName(stp), ex.Message));
+                EmitFileStatus(stp, "✗ 失败");
             }
             finally
             {
@@ -187,51 +195,71 @@ namespace StpBatchConverter
         }
 
         // -------------------------------------------------------------
-        // 单文件一步转换（核心）
-        // 产物布局：原生 -> {dir}\{baseName}\ 同名子文件夹；3dxml -> {dir}\ 同目录
+        // 单文件一步转换（核心）：毫秒级预判类型后分流输出路径
+        //   单件   -> 原生直接输出 STP 同目录 {dir}\{baseName}.CATPart
+        //   装配体 -> 建同名子文件夹 {dir}\{baseName}\{baseName}.CATProduct
+        //             （-product 失败自动回退 -part 到子文件夹内）
+        //   3DXML  -> 始终 STP 同目录 {dir}\{baseName}.3dxml
         // -------------------------------------------------------------
         private async Task<OneResult> ConvertOneAsync(string stpFile, string workerTemp)
         {
             OneResult r = new OneResult();
             string targetDir = Path.GetDirectoryName(stpFile) ?? "";
             string baseName = Path.GetFileNameWithoutExtension(stpFile);
-            string nativeDir = Path.Combine(targetDir, baseName);
-
-            EmitLog(string.Format("▶ 开始：{0}", Path.GetFileName(stpFile)));
-
-            try
-            {
-                Directory.CreateDirectory(nativeDir);
-            }
-            catch (Exception ex)
-            {
-                EmitLog(string.Format("  ✗ 无法创建原生子文件夹 {0}：{1}", nativeDir, ex.Message));
-                return r;
-            }
-
-            // 同名产物备份/清理：原生在子文件夹内，3dxml 在 STP 同目录
-            CleanExistingArtifacts(nativeDir, baseName, new string[] { ".CATPart", ".CATProduct" });
-            CleanExistingArtifacts(targetDir, baseName, new string[] { ".3dxml" });
-
-            string catPart = Path.Combine(nativeDir, baseName + ".CATPart");
-            string catProd = Path.Combine(nativeDir, baseName + ".CATProduct");
             string xmlOut = Path.Combine(targetDir, baseName + ".3dxml");
 
-            string innerCmd;
-            if (_cfg.Gen3dxml)
+            bool isAssembly = IsAssemblyStepFile(stpFile);
+            EmitLog(string.Format("▶ 开始：{0}  [{1}]",
+                Path.GetFileName(stpFile), isAssembly ? "装配体" : "单件"));
+
+            string nativeDir;
+            if (isAssembly)
             {
-                innerCmd = string.Format(
-                    "CATDMUUtility -f \\\"{0}\\\" -part \\\"{1}\\\" -3dxml \\\"{2}\\\"",
-                    Escape(stpFile), Escape(catPart), Escape(xmlOut));
+                nativeDir = Path.Combine(targetDir, baseName);
+                try
+                {
+                    Directory.CreateDirectory(nativeDir);
+                }
+                catch (Exception ex)
+                {
+                    EmitLog(string.Format("  ✗ 无法创建装配体子文件夹 {0}：{1}", nativeDir, ex.Message));
+                    return r;
+                }
             }
             else
             {
-                innerCmd = string.Format(
-                    "CATDMUUtility -f \\\"{0}\\\" -part \\\"{1}\\\"",
-                    Escape(stpFile), Escape(catPart));
+                nativeDir = targetDir;
             }
 
-            int exitCode = await RunCatStartAsync(innerCmd, "CATDMUUtility(一步直转)", workerTemp);
+            // 同名产物备份/清理：原生在输出目录，3dxml 在 STP 同目录
+            CleanExistingArtifacts(nativeDir, baseName, new string[] { ".CATPart", ".CATProduct" });
+            if (!string.Equals(nativeDir, targetDir, StringComparison.OrdinalIgnoreCase))
+                CleanExistingArtifacts(targetDir, baseName, new string[] { ".3dxml" });
+
+            string catPart = Path.Combine(nativeDir, baseName + ".CATPart");
+            string catProd = Path.Combine(nativeDir, baseName + ".CATProduct");
+
+            int exitCode;
+            if (isAssembly)
+            {
+                // 装配体优先 -product；退出码非 0 或无产物则回退 -part（同子文件夹）
+                exitCode = await RunCatStartAsync(
+                    BuildDmuCmd(stpFile, catProd, true, xmlOut), "CATDMUUtility(-product)", workerTemp);
+
+                bool prodOk = exitCode == 0
+                              && File.Exists(catProd) && new FileInfo(catProd).Length > 0;
+                if (!prodOk)
+                {
+                    EmitLog(string.Format("  -product 未成功（退出码 {0}），回退 -part 输出到子文件夹...", exitCode));
+                    exitCode = await RunCatStartAsync(
+                        BuildDmuCmd(stpFile, catPart, false, xmlOut), "CATDMUUtility(-part 回退)", workerTemp);
+                }
+            }
+            else
+            {
+                exitCode = await RunCatStartAsync(
+                    BuildDmuCmd(stpFile, catPart, false, xmlOut), "CATDMUUtility(单件直转)", workerTemp);
+            }
 
             string native = null;
             if (File.Exists(catProd) && new FileInfo(catProd).Length > 0) native = catProd;
@@ -240,7 +268,10 @@ namespace StpBatchConverter
             if (native != null)
             {
                 r.NativeOk = true;
-                EmitLog(string.Format("  ✓ 原生：{0}", Path.GetFileName(native)));
+                EmitLog(string.Format("  ✓ 原生：{0}",
+                    string.Equals(nativeDir, targetDir, StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetFileName(native)
+                        : Path.Combine(baseName, Path.GetFileName(native))));
             }
             else
             {
@@ -262,6 +293,49 @@ namespace StpBatchConverter
             }
 
             return r;
+        }
+
+        /// <summary>拼接 CATDMUUtility 内部命令（原生输出路径 + 可选 -3dxml）</summary>
+        private string BuildDmuCmd(string stpFile, string nativeOut, bool useProduct, string xmlOut)
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("CATDMUUtility -f \\\"").Append(Escape(stpFile)).Append("\\\" ");
+            sb.Append(useProduct ? "-product \\\"" : "-part \\\"");
+            sb.Append(Escape(nativeOut)).Append("\\\"");
+            if (_cfg.Gen3dxml)
+                sb.Append(" -3dxml \\\"").Append(Escape(xmlOut)).Append("\\\"");
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 毫秒级预判 STP 类型（流式读取，命中即返回）：
+        /// 存在 NEXT_ASSEMBLY_USAGE_OCCURRENCE，或 PRODUCT( 计数 > 1 => 装配体。
+        /// </summary>
+        public static bool IsAssemblyStepFile(string stpPath)
+        {
+            try
+            {
+                int productCount = 0;
+                foreach (string line in File.ReadLines(stpPath))
+                {
+                    if (line.IndexOf("NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+
+                    int idx = 0;
+                    while ((idx = line.IndexOf("PRODUCT(", idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+                    {
+                        productCount++;
+                        if (productCount > 1) return true;
+                        idx += 8;
+                    }
+                }
+                return false;
+            }
+            catch
+            {
+                return false; // 读取失败按单件处理
+            }
         }
 
         // -------------------------------------------------------------
