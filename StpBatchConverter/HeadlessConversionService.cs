@@ -14,13 +14,14 @@ namespace StpBatchConverter
     /// 实测确认：CATDMUUtility 直读 .stp 生成的 .CATPart/.CATProduct 与 .3dxml
     /// 完全满足工程精度要求，故移除全部 CATUTIL / template_step.xml 逻辑。
     ///
-    /// 每个 STP 文件一条无界面命令：
-    ///   CATSTART.exe -run "CATDMUUtility -f \"<in.stp>\" -part \"<out.CATPart>\"
+    /// 每个 STP 文件一条无界面命令（产物布局约定）：
+    ///   原生文件 -> STP 同级的同名子文件夹（{dir}\{baseName}\{baseName}.CATPart）
+    ///   3DXML    -> STP 同目录（{dir}\{baseName}.3dxml）
+    ///   CATSTART.exe -run "CATDMUUtility -f \"<in.stp>\" -part \"<nativeDir\out.CATPart>\"
     ///                -3dxml \"<out.3dxml>\"" -env NAME -direnv "DIR" -nowindow
     ///
-    /// Tab1 极速单件 = 执行一次；
-    /// Tab2 批量 = SemaphoreSlim(maxConcurrency) 并行逐文件执行，
-    ///   每个子进程独立 TEMP/TMP 隔离目录 + 错峰启动（间隔 >= 1.5s）。
+    /// 单/多文件统一入口 RunBatchAsync：SemaphoreSlim(maxConcurrency) 并行逐文件执行，
+    /// 每个子进程独立 TEMP/TMP 隔离目录 + 错峰启动（间隔 >= 1.5s）。
     ///
     /// 命令行拼接规范：-run 值必须整体外层引号 + 内部路径引号用 \" 字面转义。
     /// C# 5 兼容（远程机 csc.exe v4.0.30319）。
@@ -49,7 +50,14 @@ namespace StpBatchConverter
         // -------------------------------------------------------------
         public event Action<string> Log;
         public event Action<int, int> Progress;
+        public event Action<string, string> FileStatus;
         public event Action Completed;
+
+        private void EmitFileStatus(string path, string status)
+        {
+            var h = FileStatus;
+            if (h != null) h(path, status);
+        }
 
         private void EmitLog(string msg)
         {
@@ -95,33 +103,7 @@ namespace StpBatchConverter
         }
 
         // =============================================================
-        // Tab1 入口：极速单件转换
-        // =============================================================
-        public async Task RunSingleFastAsync(string stpFile)
-        {
-            if (string.IsNullOrWhiteSpace(stpFile) || !File.Exists(stpFile))
-            {
-                EmitLog(string.Format("文件不存在：{0}", stpFile));
-                EmitCompleted();
-                return;
-            }
-            if (!ValidateConfig()) { EmitCompleted(); return; }
-
-            EmitEnvHeader("===== 极速单件转换 =====");
-            EmitLog(string.Format("  输入文件：{0}", stpFile));
-            EmitProgress(0, 1);
-
-            OneResult r = await ConvertOneAsync(stpFile, null);
-
-            EmitProgress(1, 1);
-            EmitLog(string.Format("===== 结束：原生 {0}，3DXML {1} =====",
-                r.NativeOk ? "1/1" : "0/1",
-                _cfg.Gen3dxml ? (r.XmlOk ? "1/1" : "0/1") : "跳过"));
-            EmitCompleted();
-        }
-
-        // =============================================================
-        // Tab2 入口：批量转换（真多线程并发，统一 CATDMUUtility）
+        // 统一入口：单/多文件并发转换
         // =============================================================
         public async Task RunBatchAsync(List<string> stpFiles)
         {
@@ -205,19 +187,34 @@ namespace StpBatchConverter
         }
 
         // -------------------------------------------------------------
-        // 单文件一步转换（两页共用核心）
+        // 单文件一步转换（核心）
+        // 产物布局：原生 -> {dir}\{baseName}\ 同名子文件夹；3dxml -> {dir}\ 同目录
         // -------------------------------------------------------------
         private async Task<OneResult> ConvertOneAsync(string stpFile, string workerTemp)
         {
             OneResult r = new OneResult();
             string targetDir = Path.GetDirectoryName(stpFile) ?? "";
             string baseName = Path.GetFileNameWithoutExtension(stpFile);
+            string nativeDir = Path.Combine(targetDir, baseName);
 
             EmitLog(string.Format("▶ 开始：{0}", Path.GetFileName(stpFile)));
-            CleanExistingArtifacts(targetDir, baseName);
 
-            string catPart = Path.Combine(targetDir, baseName + ".CATPart");
-            string catProd = Path.Combine(targetDir, baseName + ".CATProduct");
+            try
+            {
+                Directory.CreateDirectory(nativeDir);
+            }
+            catch (Exception ex)
+            {
+                EmitLog(string.Format("  ✗ 无法创建原生子文件夹 {0}：{1}", nativeDir, ex.Message));
+                return r;
+            }
+
+            // 同名产物备份/清理：原生在子文件夹内，3dxml 在 STP 同目录
+            CleanExistingArtifacts(nativeDir, baseName, new string[] { ".CATPart", ".CATProduct" });
+            CleanExistingArtifacts(targetDir, baseName, new string[] { ".3dxml" });
+
+            string catPart = Path.Combine(nativeDir, baseName + ".CATPart");
+            string catProd = Path.Combine(nativeDir, baseName + ".CATProduct");
             string xmlOut = Path.Combine(targetDir, baseName + ".3dxml");
 
             string innerCmd;
@@ -381,9 +378,8 @@ namespace StpBatchConverter
         // -------------------------------------------------------------
         // 防呆：清理/备份同名产物
         // -------------------------------------------------------------
-        private void CleanExistingArtifacts(string targetDir, string baseName)
+        private void CleanExistingArtifacts(string targetDir, string baseName, string[] exts)
         {
-            string[] exts = { ".CATPart", ".CATProduct", ".3dxml" };
             foreach (string ext in exts)
             {
                 string path = Path.Combine(targetDir, baseName + ext);
