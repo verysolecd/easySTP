@@ -1,11 +1,11 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: AssemblyTitle("StpBatchConverter")]
+[assembly: AssemblyTitle("easySTP")]
 [assembly: AssemblyDescription("基于 CATSTART 静默命令行的 STP -> CATPart/CATProduct/3dxml 批量转换器")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("easySTP")]
-[assembly: AssemblyProduct("StpBatchConverter")]
+[assembly: AssemblyProduct("easySTP")]
 [assembly: AssemblyCopyright("Copyright © 2026")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]

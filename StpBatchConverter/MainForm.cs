@@ -22,6 +22,88 @@ namespace StpBatchConverter
             SyncUiFromCfg();
             EnsureConfig();
             UpdateEnvInfo();
+            tsmiCtxMenu.Checked = ContextMenuExists();
+        }
+
+        // =============================================================
+        // STP 右键菜单注册（HKCU，免管理员；菜单名"使用easySTP转换"）
+        // =============================================================
+        private const string CtxMenuText = "使用easySTP转换";
+        private static readonly string[] CtxExts = { ".stp", ".step" };
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll")]
+        private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+        private const int SHCNE_ASSOCCHANGED = 0x08000000;
+
+        private static string CtxKeyPath(string ext)
+        {
+            return @"Software\Classes\" + ext + @"\shell\easySTPConvert";
+        }
+
+        private static bool ContextMenuExists()
+        {
+            foreach (string ext in CtxExts)
+            {
+                try
+                {
+                    using (Microsoft.Win32.RegistryKey k =
+                        Microsoft.Win32.Registry.CurrentUser.OpenSubKey(CtxKeyPath(ext)))
+                    {
+                        if (k != null) return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static void SetContextMenu(bool install)
+        {
+            string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            foreach (string ext in CtxExts)
+            {
+                if (install)
+                {
+                    using (Microsoft.Win32.RegistryKey shell =
+                        Microsoft.Win32.Registry.CurrentUser.CreateSubKey(CtxKeyPath(ext)))
+                    {
+                        shell.SetValue("", CtxMenuText);
+                        shell.SetValue("Icon", "\"" + exe + "\",0");
+                        using (Microsoft.Win32.RegistryKey cmd = shell.CreateSubKey("command"))
+                        {
+                            cmd.SetValue("", "\"" + exe + "\" \"%1\"");
+                        }
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(CtxKeyPath(ext), false);
+                    }
+                    catch { }
+                }
+            }
+            SHChangeNotify(SHCNE_ASSOCCHANGED, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        private void TsmiCtxMenu_Click(object sender, EventArgs e)
+        {
+            bool install = tsmiCtxMenu.Checked;
+            try
+            {
+                SetContextMenu(install);
+            }
+            catch (Exception ex)
+            {
+                tsmiCtxMenu.Checked = !install;
+                MessageBox.Show(this, "注册表写入失败：" + ex.Message, "错误",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            AppendLog(install
+                ? "已集成到 STP/STEP 右键菜单：使用easySTP转换"
+                : "已移除 STP/STEP 右键菜单项");
         }
 
         private void SyncUiFromCfg()
@@ -66,7 +148,7 @@ namespace StpBatchConverter
             if (!IsConfigValid())
             {
                 AppendLog("本机 CATIA 环境未能自动确认，请在设置窗口中确认配置。");
-                BtnSettings_Click(this, EventArgs.Empty);
+                OpenSettings(this, EventArgs.Empty);
             }
         }
 
@@ -88,7 +170,7 @@ namespace StpBatchConverter
             if (ok)
                 lblEnvInfo.Text = string.Format("环境：{0}  |  {1}", _cfg.CatEnvName, _cfg.CatStartExe);
             else
-                lblEnvInfo.Text = "环境：未配置（点“⚙ 环境设置”）";
+                lblEnvInfo.Text = "环境：未配置（设置 → CATIA 环境设置）";
             lblEnvInfo.ForeColor = ok ? Color.FromArgb(0, 100, 0) : Color.Firebrick;
         }
 
@@ -153,8 +235,8 @@ namespace StpBatchConverter
                 lvFiles.Items.Count, lvFiles.CheckedItems.Count);
         }
 
-        /// <summary>递归扫描：支持文件直接拖入，也支持文件夹拖入</summary>
-        private static List<string> CollectStpFiles(IEnumerable<string> items)
+        /// <summary>递归扫描：支持文件直接拖入，也支持文件夹拖入（HeadlessRunner 共用）</summary>
+        internal static List<string> CollectStpFiles(IEnumerable<string> items)
         {
             List<string> result = new List<string>();
             foreach (string item in items)
@@ -189,13 +271,21 @@ namespace StpBatchConverter
         // =============================================================
         // 按钮
         // =============================================================
-        private void BtnSettings_Click(object sender, EventArgs e)
+        private void OpenSettings(object sender, EventArgs e)
         {
             using (SettingsForm f = new SettingsForm(_cfg))
             {
                 f.ShowDialog(this);
             }
             UpdateEnvInfo();
+        }
+
+        private void MnuAbout_Click(object sender, EventArgs e)
+        {
+            using (AboutForm f = new AboutForm())
+            {
+                f.ShowDialog(this);
+            }
         }
 
         private void BtnSelectAll_Click(object sender, EventArgs e)
@@ -237,9 +327,9 @@ namespace StpBatchConverter
             if (!IsConfigValid())
             {
                 DialogResult dr = MessageBox.Show(this,
-                    "CATIA 环境配置无效。\n\n现在打开环境设置？",
+                    "CATIA 环境配置无效。\n\n现在打开 CATIA 设置？",
                     "错误", MessageBoxButtons.YesNo, MessageBoxIcon.Error);
-                if (dr == DialogResult.Yes) BtnSettings_Click(this, EventArgs.Empty);
+                if (dr == DialogResult.Yes) OpenSettings(this, EventArgs.Empty);
                 return;
             }
 
@@ -273,6 +363,8 @@ namespace StpBatchConverter
                 _isRunning = false;
                 SetUiRunning(false);
                 AppendLog("========== 本轮结束 ==========");
+                // 打开输出所在文件夹
+                HeadlessConversionService.OpenOutputFolder(files);
             }));
 
             try
@@ -297,13 +389,13 @@ namespace StpBatchConverter
         {
             btnStart.Enabled = !running;
             btnCancel.Enabled = running;
-            btnSettings.Enabled = !running;
             btnSelectAll.Enabled = !running;
             btnUncheckAll.Enabled = !running;
             btnClear.Enabled = !running;
             lvFiles.Enabled = !running;
             chk3dxml.Enabled = !running;
             chkOverwrite.Enabled = !running;
+            mnuSettings.Enabled = !running;
             if (!running) lblStatus.Text = "就绪。";
         }
 
@@ -319,8 +411,28 @@ namespace StpBatchConverter
         // =============================================================
         // UI 辅助
         // =============================================================
+        // 日志快速切换快捷键：Ctrl+Shift+L
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Shift | Keys.L))
+            {
+                txtLog.Visible = !txtLog.Visible;
+                if (txtLog.Visible)
+                {
+                    this.Height += 200;
+                }
+                else
+                {
+                    this.Height -= 200;
+                }
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void AppendLog(string line)
         {
+            if (!txtLog.Visible && txtLog.TextLength > 500000) txtLog.Clear();
             txtLog.AppendText(line + Environment.NewLine);
             txtLog.SelectionStart = txtLog.Text.Length;
             txtLog.ScrollToCaret();
@@ -342,12 +454,24 @@ namespace StpBatchConverter
 
         private void MainForm_Resize(object sender, EventArgs e)
         {
-            pnlTop.Width = this.ClientSize.Width;
-            lvFiles.Width = this.ClientSize.Width - 24;
-            lvFiles.Height = Math.Max(120, 300 - lvFiles.Top);
-            pbProgress.Width = this.ClientSize.Width - 24;
-            txtLog.Width = this.ClientSize.Width - 24;
-            txtLog.Height = this.ClientSize.Height - txtLog.Top - 12;
+            int w = this.ClientSize.Width;
+            int h = this.ClientSize.Height;
+            lblEnvInfo.Width = w - 16;
+            lvFiles.Width = w - 16;
+            lvFiles.Height = Math.Max(120, h - 16 - 280);
+            lblStatus.Top = lvFiles.Bottom + 6;
+            pbProgress.Top = lblStatus.Bottom + 4;
+            pbProgress.Width = w - 16;
+            btnSelectAll.Top = pbProgress.Bottom + 6;
+            btnUncheckAll.Top = btnSelectAll.Top;
+            btnClear.Top = btnSelectAll.Bottom + 4;
+            btnCancel.Top = btnClear.Top;
+            btnStart.Top = btnClear.Bottom + 4;
+            btnStart.Width = w - 16;
+            btnUncheckAll.Left = w - 122;
+            btnCancel.Left = w - 122;
+            txtLog.Top = btnStart.Bottom + 4;
+            txtLog.Width = w - 16;
         }
     }
 }

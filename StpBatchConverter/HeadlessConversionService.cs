@@ -32,6 +32,12 @@ namespace StpBatchConverter
     {
         private readonly ConfigModel _cfg;
 
+        /// <summary>
+        /// 按类型决定 3DXML（拖图标后台模式用）：
+        /// true = 单件不生成 3dxml、装配体生成；false = 跟随 _cfg.Gen3dxml。
+        /// </summary>
+        public bool PerType3dxml;
+
         public HeadlessConversionService(ConfigModel cfg)
         {
             if (cfg == null) throw new ArgumentNullException("cfg");
@@ -140,8 +146,8 @@ namespace StpBatchConverter
                 await Task.WhenAll(tasks.ToArray());
             }
 
-            EmitLog(string.Format("===== 转换结束：原生 {0}/{1}，3DXML {2}/{1}，失败 {3} =====",
-                c.NativeOk, c.Total, _cfg.Gen3dxml ? c.XmlOk : 0, c.Failed));
+            EmitLog(string.Format("===== 转换结束：原生 {0}/{1}，3DXML {2}，失败 {3} =====",
+                c.NativeOk, c.Total, c.XmlOk, c.Failed));
             EmitCompleted();
         }
 
@@ -173,7 +179,7 @@ namespace StpBatchConverter
                 else Interlocked.Increment(ref c.Failed);
                 if (r.XmlOk) Interlocked.Increment(ref c.XmlOk);
 
-                bool fullOk = r.NativeOk && (!_cfg.Gen3dxml || r.XmlOk);
+                bool fullOk = r.NativeOk && (!r.XmlExpected || r.XmlOk);
                 EmitFileStatus(stp, fullOk ? "✓ 成功" : "✗ 失败");
             }
             catch (Exception ex)
@@ -209,8 +215,12 @@ namespace StpBatchConverter
             string xmlOut = Path.Combine(targetDir, baseName + ".3dxml");
 
             bool isAssembly = IsAssemblyStepFile(stpFile);
-            EmitLog(string.Format("▶ 开始：{0}  [{1}]",
-                Path.GetFileName(stpFile), isAssembly ? "装配体" : "单件"));
+            // 3DXML 开关：主界面模式跟随勾选；拖图标后台模式按类型（单件不生成，装配体生成）
+            bool gen3dxml = PerType3dxml ? isAssembly : _cfg.Gen3dxml;
+            r.XmlExpected = gen3dxml;
+            EmitLog(string.Format("▶ 开始：{0}  [{1}]  3DXML:{2}",
+                Path.GetFileName(stpFile), isAssembly ? "装配体" : "单件",
+                gen3dxml ? "生成" : "跳过"));
 
             string nativeDir;
             if (isAssembly)
@@ -231,9 +241,9 @@ namespace StpBatchConverter
                 nativeDir = targetDir;
             }
 
-            // 同名产物备份/清理：原生在输出目录，3dxml 在 STP 同目录
+            // 同名产物备份/清理：原生在输出目录；仅在需要生成时清理 3dxml
             CleanExistingArtifacts(nativeDir, baseName, new string[] { ".CATPart", ".CATProduct" });
-            if (!string.Equals(nativeDir, targetDir, StringComparison.OrdinalIgnoreCase))
+            if (gen3dxml)
                 CleanExistingArtifacts(targetDir, baseName, new string[] { ".3dxml" });
 
             string catPart = Path.Combine(nativeDir, baseName + ".CATPart");
@@ -244,7 +254,7 @@ namespace StpBatchConverter
             {
                 // 装配体优先 -product；退出码非 0 或无产物则回退 -part（同子文件夹）
                 exitCode = await RunCatStartAsync(
-                    BuildDmuCmd(stpFile, catProd, true, xmlOut), "CATDMUUtility(-product)", workerTemp);
+                    BuildDmuCmd(stpFile, catProd, true, xmlOut, gen3dxml), "CATDMUUtility(-product)", workerTemp);
 
                 bool prodOk = exitCode == 0
                               && File.Exists(catProd) && new FileInfo(catProd).Length > 0;
@@ -252,13 +262,13 @@ namespace StpBatchConverter
                 {
                     EmitLog(string.Format("  -product 未成功（退出码 {0}），回退 -part 输出到子文件夹...", exitCode));
                     exitCode = await RunCatStartAsync(
-                        BuildDmuCmd(stpFile, catPart, false, xmlOut), "CATDMUUtility(-part 回退)", workerTemp);
+                        BuildDmuCmd(stpFile, catPart, false, xmlOut, gen3dxml), "CATDMUUtility(-part 回退)", workerTemp);
                 }
             }
             else
             {
                 exitCode = await RunCatStartAsync(
-                    BuildDmuCmd(stpFile, catPart, false, xmlOut), "CATDMUUtility(单件直转)", workerTemp);
+                    BuildDmuCmd(stpFile, catPart, false, xmlOut, gen3dxml), "CATDMUUtility(单件直转)", workerTemp);
             }
 
             string native = null;
@@ -279,7 +289,7 @@ namespace StpBatchConverter
                 return r;
             }
 
-            if (_cfg.Gen3dxml)
+            if (gen3dxml)
             {
                 if (File.Exists(xmlOut) && new FileInfo(xmlOut).Length > 0)
                 {
@@ -296,13 +306,13 @@ namespace StpBatchConverter
         }
 
         /// <summary>拼接 CATDMUUtility 内部命令（原生输出路径 + 可选 -3dxml）</summary>
-        private string BuildDmuCmd(string stpFile, string nativeOut, bool useProduct, string xmlOut)
+        private static string BuildDmuCmd(string stpFile, string nativeOut, bool useProduct, string xmlOut, bool gen3dxml)
         {
             StringBuilder sb = new StringBuilder();
             sb.Append("CATDMUUtility -f \\\"").Append(Escape(stpFile)).Append("\\\" ");
             sb.Append(useProduct ? "-product \\\"" : "-part \\\"");
             sb.Append(Escape(nativeOut)).Append("\\\"");
-            if (_cfg.Gen3dxml)
+            if (gen3dxml)
                 sb.Append(" -3dxml \\\"").Append(Escape(xmlOut)).Append("\\\"");
             return sb.ToString();
         }
@@ -502,10 +512,77 @@ namespace StpBatchConverter
             try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
+        // -------------------------------------------------------------
+        // 转换完成后打开输出所在文件夹
+        // -------------------------------------------------------------
+        /// <summary>
+        /// 打开转换文件所在文件夹：单目录直接打开；
+        /// 多目录打开公共上级目录（无公共目录时打开第一个），避免弹出大量资源管理器窗口。
+        /// </summary>
+        public static void OpenOutputFolder(List<string> files)
+        {
+            try
+            {
+                if (files == null || files.Count == 0) return;
+
+                List<string> dirs = new List<string>();
+                foreach (string f in files)
+                {
+                    string d = Path.GetDirectoryName(f) ?? "";
+                    if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) continue;
+                    bool dup = false;
+                    foreach (string x in dirs)
+                    {
+                        if (string.Equals(x, d, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
+                    }
+                    if (!dup) dirs.Add(d);
+                }
+                if (dirs.Count == 0) return;
+
+                string target = dirs.Count == 1 ? dirs[0] : CommonAncestor(dirs);
+                if (string.IsNullOrEmpty(target) || !Directory.Exists(target)) target = dirs[0];
+
+                Process.Start("explorer.exe", "\"" + target + "\"");
+            }
+            catch { /* 打开失败不影响转换结果 */ }
+        }
+
+        private static string CommonAncestor(List<string> dirs)
+        {
+            // 同时兼容 "\" 与 "/" 两种分隔符（Path.* 返回值通常为 "\"，
+            // 防御外部传入正斜杠格式路径）
+            char[] seps = { '\\', '/' };
+            string[] segs = dirs[0].Split(seps, StringSplitOptions.RemoveEmptyEntries);
+            int common = segs.Length;
+            for (int i = 1; i < dirs.Count; i++)
+            {
+                string[] other = dirs[i].Split(seps, StringSplitOptions.RemoveEmptyEntries);
+                int j = 0;
+                while (j < common && j < other.Length &&
+                       string.Equals(segs[j], other[j], StringComparison.OrdinalIgnoreCase)) j++;
+                common = j;
+            }
+            if (common < 1) return dirs[0];
+            string[] kept = new string[common];
+            Array.Copy(segs, kept, common);
+            // 只剩盘符根（如 D:\）时回退第一个目录，避免打开盘符
+            if (common == 1 && kept[0].EndsWith(":")) return dirs[0];
+            // 首段为盘符（如 D:）时补回 "\" 分隔
+            string root = kept[0].EndsWith(":") ? kept[0] + "\\" : string.Join("\\", kept);
+            if (kept.Length > 1)
+            {
+                string[] rest = new string[kept.Length - 1];
+                Array.Copy(kept, 1, rest, 0, rest.Length);
+                root = root + string.Join("\\", rest);
+            }
+            return root;
+        }
+
         private class OneResult
         {
             public bool NativeOk;
             public bool XmlOk;
+            public bool XmlExpected;
         }
 
         private class BatchCounters

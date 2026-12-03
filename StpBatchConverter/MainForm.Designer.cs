@@ -13,102 +13,135 @@ namespace StpBatchConverter
             base.Dispose(disposing);
         }
 
-        // 顶部工具栏
-        private System.Windows.Forms.Panel pnlTop;
-        private System.Windows.Forms.Button btnSettings;
+        // 菜单栏
+        private System.Windows.Forms.MenuStrip mnuMain;
+        private System.Windows.Forms.ToolStripMenuItem mnuFile;
+        private System.Windows.Forms.ToolStripMenuItem mnuExit;
+        private System.Windows.Forms.ToolStripMenuItem mnuSettings;
+        private System.Windows.Forms.ToolStripMenuItem tsmiSettings;
+        private System.Windows.Forms.ToolStripMenuItem tsmiCtxMenu;
+        private System.Windows.Forms.ToolStripMenuItem mnuHelp;
+        private System.Windows.Forms.ToolStripMenuItem mnuAbout;
+
+        // 顶部信息（环境摘要标签已移除，保留字段避免动 UpdateEnvInfo）
         private System.Windows.Forms.Label lblEnvInfo;
 
-        // 列表辅助按钮
+        // 选项行
+        private System.Windows.Forms.CheckBox chk3dxml;
+        private System.Windows.Forms.CheckBox chkOverwrite;
+
+        // 底部按钮区
         private System.Windows.Forms.Button btnSelectAll;
         private System.Windows.Forms.Button btnUncheckAll;
         private System.Windows.Forms.Button btnClear;
-
-        // 文件列表（复选框 + 文件名 / 所在目录 / 转换状态）
-        private System.Windows.Forms.ListView lvFiles;
-
-        // 底部控制与进度日志
-        private System.Windows.Forms.CheckBox chk3dxml;
-        private System.Windows.Forms.CheckBox chkOverwrite;
         private System.Windows.Forms.Button btnStart;
         private System.Windows.Forms.Button btnCancel;
+
+        // 文件列表
+        private System.Windows.Forms.ListView lvFiles;
+
+        // 状态与进度
         private System.Windows.Forms.Label lblStatus;
         private System.Windows.Forms.ProgressBar pbProgress;
+
+        // 日志（隐藏，保留代码以便快速恢复）
         private System.Windows.Forms.TextBox txtLog;
+        private const bool ShowLog = false;
 
         private void InitializeComponent()
         {
-            this.Text = "StpBatchConverter —— CATIA 静默批量转换";
-            this.Width = 900;
-            this.Height = 720;
+            // 窗体图标：从嵌入资源 easySTP.ico 加载
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (System.IO.Stream st = asm.GetManifestResourceStream("StpBatchConverter.easySTP.ico"))
+                {
+                    if (st != null) this.Icon = new System.Drawing.Icon(st);
+                }
+            }
+            catch { /* 资源缺失时用默认图标 */ }
+
+            this.Text = "easySTP";
+            this.Width = 250;
+            this.Height = 680;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             this.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.MinimumSize = new System.Drawing.Size(720, 620);
+            this.MinimumSize = new System.Drawing.Size(240, 600);
             this.AllowDrop = true;
 
-            // ---------- 顶部工具栏 ----------
-            pnlTop = new System.Windows.Forms.Panel
+            // ---------- 菜单栏 ----------
+            mnuMain = new System.Windows.Forms.MenuStrip();
+            mnuFile = new System.Windows.Forms.ToolStripMenuItem { Text = "文件(&F)" };
+            mnuExit = new System.Windows.Forms.ToolStripMenuItem { Text = "退出(&X)" };
+            mnuFile.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { mnuExit });
+
+            mnuSettings = new System.Windows.Forms.ToolStripMenuItem { Text = "设置(&S)" };
+            tsmiSettings = new System.Windows.Forms.ToolStripMenuItem
             {
-                Location = new System.Drawing.Point(0, 0),
-                Width = 884,
-                Height = 36,
-                BackColor = System.Drawing.Color.FromArgb(238, 241, 245)
+                Text = "CATIA 设置",
+                ShowShortcutKeys = false,
+                ShortcutKeys = Keys.Control | Keys.Oemcomma
             };
-            btnSettings = new System.Windows.Forms.Button
+            tsmiCtxMenu = new System.Windows.Forms.ToolStripMenuItem
             {
-                Text = "⚙ 环境设置",
-                Location = new System.Drawing.Point(8, 4),
-                Width = 100,
-                Height = 28
+                Text = "集成到 STP 右键菜单",
+                CheckOnClick = true
             };
+            mnuSettings.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[]
+            {
+                tsmiSettings, new System.Windows.Forms.ToolStripSeparator(), tsmiCtxMenu
+            });
+
+            mnuHelp = new System.Windows.Forms.ToolStripMenuItem { Text = "帮助(&H)" };
+            mnuAbout = new System.Windows.Forms.ToolStripMenuItem { Text = "关于(&A)" };
+            mnuHelp.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { mnuAbout });
+
+            mnuMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { mnuFile, mnuSettings, mnuHelp });
+            this.MainMenuStrip = mnuMain;
+
+            // ---------- 顶部：菜单栏（环境摘要标签已移除） ----------
             lblEnvInfo = new System.Windows.Forms.Label
             {
-                Text = "环境：未配置",
-                AutoSize = false,
-                Width = 420,
-                Location = new System.Drawing.Point(120, 8),
-                ForeColor = System.Drawing.Color.FromArgb(0, 100, 0)
+                Name = "lblEnvInfo",
+                Text = "",
+                Location = new System.Drawing.Point(0, 0),
+                Size = new System.Drawing.Size(0, 0),
+                Visible = false
+            };
+
+            // ---------- 选项行 ----------
+            chk3dxml = new System.Windows.Forms.CheckBox
+            {
+                Text = "生成 3DXML",
+                Location = new System.Drawing.Point(8, 30),
+                AutoSize = true,
+                Checked = true
+            };
+            chkOverwrite = new System.Windows.Forms.CheckBox
+            {
+                Text = "覆盖同名产物",
+                Location = new System.Drawing.Point(8, 52),
+                AutoSize = true
             };
             Label lblDragTip = new Label
             {
-                Text = "可直接拖入 .stp/.step 文件或文件夹",
-                AutoSize = true,
-                Location = new System.Drawing.Point(620, 8),
-                ForeColor = System.Drawing.Color.DimGray
-            };
-            pnlTop.Controls.AddRange(new System.Windows.Forms.Control[]
-            {
-                btnSettings, lblEnvInfo, lblDragTip
-            });
-
-            // ---------- 列表辅助按钮 ----------
-            btnSelectAll = new System.Windows.Forms.Button
-            {
-                Text = "全选",
-                Location = new System.Drawing.Point(12, 44),
-                Width = 70,
-                Height = 26
-            };
-            btnUncheckAll = new System.Windows.Forms.Button
-            {
-                Text = "取消全选",
-                Location = new System.Drawing.Point(88, 44),
-                Width = 84,
-                Height = 26
-            };
-            btnClear = new System.Windows.Forms.Button
-            {
-                Text = "清空列表",
-                Location = new System.Drawing.Point(178, 44),
-                Width = 84,
-                Height = 26
+                Text = "拖入 .stp/文件夹",
+                Name = "lblDragTip",
+                AutoSize = false,
+                Location = new System.Drawing.Point(8, 74),
+                Height = 16,
+                ForeColor = System.Drawing.Color.DimGray,
+                Anchor = System.Windows.Forms.AnchorStyles.Top
+                         | System.Windows.Forms.AnchorStyles.Left
+                         | System.Windows.Forms.AnchorStyles.Right
             };
 
             // ---------- 文件列表 ----------
             lvFiles = new System.Windows.Forms.ListView
             {
-                Location = new System.Drawing.Point(12, 76),
-                Width = 860,
-                Height = 220,
+                Location = new System.Drawing.Point(8, 94),
+                Width = 218,
+                Height = 380,
                 View = System.Windows.Forms.View.Details,
                 CheckBoxes = true,
                 FullRowSelect = true,
@@ -121,82 +154,116 @@ namespace StpBatchConverter
                          | System.Windows.Forms.AnchorStyles.Left
                          | System.Windows.Forms.AnchorStyles.Right
             };
-            lvFiles.Columns.Add("文件名", 230);
-            lvFiles.Columns.Add("所在目录", 370);
-            lvFiles.Columns.Add("类型", 70);
-            lvFiles.Columns.Add("转换状态", 120);
+            lvFiles.Columns.Add("文件名", 110);
+            lvFiles.Columns.Add("所在目录", 130);
+            lvFiles.Columns.Add("类型", 50);
+            lvFiles.Columns.Add("转换状态", 70);
 
-            // ---------- 底部控制行 ----------
-            chk3dxml = new System.Windows.Forms.CheckBox
+            // ---------- 状态与进度 ----------
+            lblStatus = new System.Windows.Forms.Label
             {
-                Text = "生成 3DXML",
-                Location = new System.Drawing.Point(12, 306),
-                AutoSize = true,
-                Checked = true
+                Text = "就绪。",
+                AutoSize = false,
+                Location = new System.Drawing.Point(8, 506),
+                Height = 16,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                         | System.Windows.Forms.AnchorStyles.Left
+                         | System.Windows.Forms.AnchorStyles.Right
             };
-            chkOverwrite = new System.Windows.Forms.CheckBox
+            pbProgress = new System.Windows.Forms.ProgressBar
             {
-                Text = "覆盖同名产物（默认备份）",
-                Location = new System.Drawing.Point(130, 306),
-                AutoSize = true
+                Location = new System.Drawing.Point(8, 526),
+                Width = 218,
+                Height = 12,
+                Style = System.Windows.Forms.ProgressBarStyle.Continuous,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                         | System.Windows.Forms.AnchorStyles.Left
+                         | System.Windows.Forms.AnchorStyles.Right
             };
-            btnStart = new System.Windows.Forms.Button
+
+            // ---------- 底部按钮区 ----------
+            btnSelectAll = new System.Windows.Forms.Button
             {
-                Text = "▶ 开始转换",
-                Location = new System.Drawing.Point(640, 300),
-                Width = 116,
-                Height = 34,
-                BackColor = System.Drawing.Color.FromArgb(0, 120, 215),
-                ForeColor = System.Drawing.Color.White,
-                FlatStyle = System.Windows.Forms.FlatStyle.Flat,
-                Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold),
-                Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right
+                Text = "全选",
+                Location = new System.Drawing.Point(8, 546),
+                Width = 106,
+                Height = 28,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left
+            };
+            btnUncheckAll = new System.Windows.Forms.Button
+            {
+                Text = "取消全选",
+                Location = new System.Drawing.Point(120, 546),
+                Width = 106,
+                Height = 28,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right
+            };
+            btnClear = new System.Windows.Forms.Button
+            {
+                Text = "清空列表",
+                Location = new System.Drawing.Point(8, 578),
+                Width = 106,
+                Height = 28,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left
             };
             btnCancel = new System.Windows.Forms.Button
             {
                 Text = "取消",
-                Location = new System.Drawing.Point(764, 300),
-                Width = 76,
-                Height = 34,
+                Location = new System.Drawing.Point(120, 578),
+                Width = 106,
+                Height = 28,
                 Enabled = false,
-                Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right
+            };
+            btnStart = new System.Windows.Forms.Button
+            {
+                Text = "▶ 开始转换",
+                Location = new System.Drawing.Point(8, 610),
+                Width = 218,
+                Height = 32,
+                BackColor = System.Drawing.Color.FromArgb(0, 120, 215),
+                ForeColor = System.Drawing.Color.White,
+                FlatStyle = System.Windows.Forms.FlatStyle.Flat,
+                Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold),
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom
+                         | System.Windows.Forms.AnchorStyles.Left
+                         | System.Windows.Forms.AnchorStyles.Right
             };
 
-            // ---------- 进度 & 日志 ----------
-            lblStatus = new System.Windows.Forms.Label { Text = "就绪。", AutoSize = true, Location = new System.Drawing.Point(12, 344) };
-            pbProgress = new System.Windows.Forms.ProgressBar
-            {
-                Location = new System.Drawing.Point(12, 362),
-                Width = 860,
-                Height = 22,
-                Style = System.Windows.Forms.ProgressBarStyle.Continuous
-            };
+            // ---------- 日志（隐藏，Ctrl+Shift+L 切换） ----------
             txtLog = new System.Windows.Forms.TextBox
             {
-                Location = new System.Drawing.Point(12, 392),
-                Width = 860,
-                Height = 250,
+                Location = new System.Drawing.Point(8, 646),
+                Width = 218,
+                Height = 120,
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = System.Windows.Forms.ScrollBars.Vertical,
                 BackColor = System.Drawing.Color.Black,
                 ForeColor = System.Drawing.Color.Lime,
-                Font = new System.Drawing.Font("Consolas", 9F),
-                Anchor = System.Windows.Forms.AnchorStyles.Top
-                         | System.Windows.Forms.AnchorStyles.Bottom
+                Font = new System.Drawing.Font("Consolas", 8F),
+                Visible = ShowLog,
+                Anchor = System.Windows.Forms.AnchorStyles.Bottom
                          | System.Windows.Forms.AnchorStyles.Left
                          | System.Windows.Forms.AnchorStyles.Right
             };
 
             this.Controls.AddRange(new System.Windows.Forms.Control[]
             {
-                pnlTop, btnSelectAll, btnUncheckAll, btnClear, lvFiles,
-                chk3dxml, chkOverwrite, btnStart, btnCancel,
-                lblStatus, pbProgress, txtLog
+                mnuMain, lblEnvInfo,
+                chk3dxml, chkOverwrite, lblDragTip,
+                lvFiles,
+                lblStatus, pbProgress,
+                btnSelectAll, btnUncheckAll, btnClear, btnCancel, btnStart,
+                txtLog
             });
 
             // ---------- 事件绑定 ----------
-            btnSettings.Click += BtnSettings_Click;
+            mnuExit.Click += (s, e) => this.Close();
+            tsmiSettings.Click += OpenSettings;
+            tsmiCtxMenu.Click += TsmiCtxMenu_Click;
+            mnuAbout.Click += MnuAbout_Click;
+
             btnSelectAll.Click += BtnSelectAll_Click;
             btnUncheckAll.Click += BtnUncheckAll_Click;
             btnClear.Click += BtnClear_Click;

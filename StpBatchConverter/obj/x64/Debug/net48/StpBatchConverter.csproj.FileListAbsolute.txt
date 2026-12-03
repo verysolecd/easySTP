@@ -1,3 +1,0 @@
-D:\easySTP\StpBatchConverter\obj\x64\Debug\net48\StpBatchConverter.csproj.AssemblyReference.cache
-D:\easySTP\StpBatchConverter\obj\x64\Debug\net48\StpBatchConverter.GeneratedMSBuildEditorConfig.editorconfig
-D:\easySTP\StpBatchConverter\obj\x64\Debug\net48\StpBatchConverter.csproj.CoreCompileInputs.cache
